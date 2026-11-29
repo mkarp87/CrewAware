@@ -121,6 +121,7 @@ let adminState={admin:false};
 let draw=null;         // {kind, pts:[[px,py]...]} while drawing an obstacle
 let editMap=false;     // admin can drag repeaters
 let placeRep=null;     // repeater id waiting for a map click
+let pickAnchor=null;   // "a" or "b" while waiting for a map click to fill in a pixel position
 let repDrag=null;      // {id,px,py,moved}
 let profiles=null;     // saved sites, loaded on demand
 let confirmKey=null,confirmTimer=null;
@@ -331,6 +332,12 @@ map.addEventListener("pointerup",ev=>{
   const d=dragging; dragging=null;
   if(!d||d.moved||!S)return;
   const [px,py]=mapPx(ev);
+  if(pickAnchor){
+    const which=pickAnchor; pickAnchor=null; map.classList.remove("place"); updatePickUI();
+    if($(which+"px"))$(which+"px").value=Math.round(px);
+    if($(which+"py"))$(which+"py").value=Math.round(py);
+    return;
+  }
   if(draw){
     draw.pts.push([Math.round(px*10)/10,Math.round(py*10)/10]);
     drawBarUpdate(); drawMap(); return;
@@ -348,7 +355,8 @@ map.addEventListener("pointerup",ev=>{
   act(async()=>{const inc=await api("/api/incidents",{lat,lon,label:""}); await selectIncident(inc.id,inc);});
 });
 $("btnPlace").onclick=()=>{
-  placing=!placing; map.classList.toggle("place",placing);
+  placing=!placing; pickAnchor=null; updatePickUI();
+  map.classList.toggle("place",placing);
   $("btnPlace").classList.toggle("on",placing);
 };
 $("btnFit").onclick=()=>{fit();drawMap();};
@@ -359,8 +367,21 @@ window.addEventListener("keydown",ev=>{
 });
 
 // ---------- obstacle drawing ----------
+function armPick(which){
+  if(pickAnchor===which){pickAnchor=null;map.classList.remove("place");updatePickUI();return;}
+  pickAnchor=which; draw=null; $("drawbar").hidden=true; placeRep=null; placing=false;
+  $("btnPlace").classList.remove("on");
+  map.classList.add("place");
+  updatePickUI();
+}
+function updatePickUI(){
+  const a=$("pickA"), b=$("pickB"), hint=$("pickHint");
+  if(a)a.classList.toggle("on",pickAnchor==="a");
+  if(b)b.classList.toggle("on",pickAnchor==="b");
+  if(hint)hint.textContent=pickAnchor?("Click the map to set "+pickAnchor.toUpperCase()+"'s pixel position."):"";
+}
 function startDraw(kind){
-  draw={kind,pts:[]}; placing=false; placeRep=null;
+  draw={kind,pts:[]}; placing=false; placeRep=null; pickAnchor=null; updatePickUI();
   map.classList.add("place");
   $("drawTitle").textContent="Drawing: "+KINDS[kind];
   $("drawFactorWrap").hidden=kind!=="slow";
@@ -406,7 +427,7 @@ async function refreshCands(){
 function tabsRender(){
   const t=$("tabs"); t.replaceChildren();
   for(const [id,label] of [["units","Units"],["incident","Incident"],["log","Log"],["setup","Setup"]]){
-    t.append(h("button",{class:tab===id?"act":"",onclick:()=>{tab=id;forceBody=true;render();}},label));
+    t.append(h("button",{class:tab===id?"act":"",onclick:()=>{tab=id;pickAnchor=null;map.classList.remove("place");forceBody=true;render();}},label));
   }
 }
 function readingText(r){
@@ -560,7 +581,7 @@ function setupPanel(){
   const b=h("div");
   b.append(h("div",{class:"row"},h("div",{class:"nm sub"},"Signed in as "+adminState.username),h("button",{onclick:doLogout},"Log out")));
   const tabs=[["site","Site"],["obstacles","Obstacles"],["crew","Crew"],["radio","Radio"],["rules","Rules"]];
-  b.append(h("div",{class:"subtabs"},tabs.map(([id,l])=>h("button",{class:setupTab===id?"act":"",onclick:()=>{setupTab=id;forceBody=true;render();}},l))));
+  b.append(h("div",{class:"subtabs"},tabs.map(([id,l])=>h("button",{class:setupTab===id?"act":"",onclick:()=>{setupTab=id;pickAnchor=null;map.classList.remove("place");forceBody=true;render();}},l))));
   b.append(setupTab==="site"?sitePanel():setupTab==="obstacles"?obstaclesPanel():setupTab==="crew"?crewPanel():setupTab==="radio"?radioPanel():rulesPanel());
   return b;
 }
@@ -597,13 +618,14 @@ function sitePanel(){
     h("div",{style:"margin-top:8px"},"Logo: ",h("input",{type:"file",accept:"image/png,image/jpeg,image/gif,image/webp",onchange:ev=>upload(ev.target.files[0],"logo")})),
     h("div",{style:"margin-top:8px"},"Overlay image: ",h("input",{type:"file",accept:"image/png,image/jpeg,image/gif,image/webp",onchange:ev=>upload(ev.target.files[0],"overlay")}))));
   b.append(h("h3",null,"Overlay anchors"));
-  b.append(h("div",{class:"sub"},"Two points that you know on both the image and the ground: A near the top left, B near the bottom right. Pixel values are in the image's own pixels. The overlay must be north-up."));
+  b.append(h("div",{class:"sub"},"Two points that you know on both the image and the ground: A near the top left, B near the bottom right. Click \"Pick on map\" then click that spot on the overlay to fill in its pixel position; get its lat,lon from Google Maps or similar (right-click the spot there). The overlay must be north-up."));
   b.append(h("div",{class:"card"},h("div",{class:"grid2"},
     "Image size",h("span",null,(s.img_w||0)+" × "+(s.img_h||0)+" px"),
-    "A pixel x,y",h("span",{style:"display:flex;gap:4px"},num("apx",s.a.px),num("apy",s.a.py)),
+    "A pixel x,y",h("span",{style:"display:flex;gap:4px"},num("apx",s.a.px),num("apy",s.a.py),h("button",{class:"sm",id:"pickA",onclick:()=>armPick("a")},"Pick on map")),
     "A lat,lon",h("span",{style:"display:flex;gap:4px"},num("alat",s.a.lat),num("alon",s.a.lon)),
-    "B pixel x,y",h("span",{style:"display:flex;gap:4px"},num("bpx",s.b.px),num("bpy",s.b.py)),
+    "B pixel x,y",h("span",{style:"display:flex;gap:4px"},num("bpx",s.b.px),num("bpy",s.b.py),h("button",{class:"sm",id:"pickB",onclick:()=>armPick("b")},"Pick on map")),
     "B lat,lon",h("span",{style:"display:flex;gap:4px"},num("blat",s.b.lat),num("blon",s.b.lon))),
+    h("div",{class:"sub",id:"pickHint",style:"margin-top:4px"}),
     h("div",{style:"margin-top:8px"},h("button",{class:"pri",id:"btnSaveSite",onclick:saveSite},"Save site"))));
 
   b.append(h("h3",null,"Saved sites"));
@@ -679,7 +701,7 @@ function crewPanel(){
   for(const r of S.repeaters){
     b.append(h("div",{class:"row",style:"flex-wrap:wrap"},
       h("div",{class:"nm"},r.name,h("div",{class:"sub"},(r.placed?"placed":"not placed")+" · "+(r.node_key?"radio node "+shortKey(r.node_key):"no radio node assigned")+(r.has_credentials?" · password stored":" · no password"))),
-      h("button",{class:"sm"+(placeRep===r.id?" on":""),onclick:()=>{placeRep=placeRep===r.id?null:r.id;draw=null;$("drawbar").hidden=true;map.classList.toggle("place",!!placeRep);forceBody=true;render();}},placeRep===r.id?"Click the map…":(r.placed?"Move":"Place on map")),
+      h("button",{class:"sm"+(placeRep===r.id?" on":""),onclick:()=>{placeRep=placeRep===r.id?null:r.id;draw=null;pickAnchor=null;$("drawbar").hidden=true;map.classList.toggle("place",!!placeRep);forceBody=true;render();}},placeRep===r.id?"Click the map…":(r.placed?"Move":"Place on map")),
       h("select",{title:"Radio node for this repeater",style:"max-width:150px",onchange:ev=>act(()=>api(`/api/repeaters/${encodeURIComponent(r.id)}/node`,{key:ev.target.value},"PUT"))},nodeOptions("repeater",r.node_key)),
       confirmBtn("rr"+r.id,"Remove","Confirm",()=>act(()=>api(`/api/repeaters/${encodeURIComponent(r.id)}`,undefined,"DELETE")),"sm")));
   }
